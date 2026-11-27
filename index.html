@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>두리피싱 SKU 관리</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+/* VOICE: 조용한 업무 도구. 숫자와 코드가 주인공.
+   IDEA: 창고 재고 장부 — 한 줄에 SKU 하나, 채널 칸이 옆으로 이어짐.
+   PICTURE: SKU 표 자체가 화면의 중심.
+   COLOUR/TYPE: 흰 바탕, 먹색, 바다색 #0b5d63 하나. Noto Sans KR.
+   LAYOUT: 상단 바 → 도구 줄 → 표. 행을 누르면 오른쪽 편집 패널. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1416);--panel:light-dark(#f6f7f8,#141d20);--ink:light-dark(#14161a,#e8ecee);--mute:light-dark(#5d646c,#9aa5ab);--line:light-dark(#e2e5e8,#26333a);--acc:light-dark(#0b5d63,#5cc2c9);--accbg:light-dark(#e6f2f2,#123236);--warn:light-dark(#b3261e,#ff8a80);--warnbg:light-dark(#fdeceb,#3a1a18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{font-size:15px;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);width:100%}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:9px 14px;min-height:40px}
+.pri{background:var(--acc);border-color:var(--acc);color:light-dark(#fff,#062226);font-weight:500}
+.ghost{border-color:transparent;background:transparent}
+.danger{color:var(--warn)}
+.hide{display:none!important}
+/* 로그인 */
+#auth{min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--panel)}
+.card{width:min(380px,100%);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:28px}
+.card h1{font-size:24px;margin:0 0 4px}.card p{color:var(--mute);margin:0 0 20px;font-size:14px}
+.field{margin-bottom:12px}.field label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.msg{font-size:14px;margin-top:12px;min-height:20px}.msg.err{color:var(--warn)}
+.switch{margin-top:14px;font-size:14px;color:var(--mute)}.switch a{color:var(--acc);cursor:pointer}
+/* 앱 */
+header{display:flex;align-items:center;gap:16px;padding:10px max(3vw,14px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:17px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{border-color:transparent}nav button.on{background:var(--accbg);color:var(--acc);font-weight:500}
+.who{margin-left:auto;color:var(--mute);font-size:13px;display:flex;gap:8px;align-items:center}
+main{padding:16px max(3vw,14px) 40px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.tools input[type=search]{flex:1 1 240px;max-width:380px}
+.tools select{width:auto}
+.stats{display:flex;gap:22px;flex-wrap:wrap;margin:4px 0 14px;color:var(--mute);font-size:14px}
+.stats b{color:var(--ink);font-size:20px;margin-right:4px}.stats .w b{color:var(--warn)}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{background:var(--panel);font-weight:500;color:var(--mute);font-size:13px;position:sticky;top:0}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td.name{white-space:normal;min-width:180px}
+.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.low{color:var(--warn);font-weight:700}
+.ch{display:inline-block;font-size:11px;padding:1px 5px;border-radius:4px;margin-right:3px;background:var(--panel);color:var(--mute);border:1px solid var(--line)}
+.ch.y{background:var(--accbg);color:var(--acc);border-color:transparent;font-weight:500}
+.tag{font-size:12px;padding:2px 7px;border-radius:10px;background:var(--panel)}
+.tag.soldout{background:var(--warnbg);color:var(--warn)}.tag.discontinued{opacity:.6}
+.empty{padding:40px;text-align:center;color:var(--mute)}
+/* 편집 패널 */
+#shade{position:fixed;inset:0;background:rgba(0,0,0,.3)}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;padding:20px 22px 60px;box-shadow:-8px 0 30px rgba(0,0,0,.12)}
+#drawer h2{font-size:20px;margin:0}
+.dhead{display:flex;align-items:center;gap:10px;margin-bottom:16px}.dhead .sp{flex:1}
+h3{font-size:15px;margin:22px 0 10px;padding-top:14px;border-top:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.grid .w2{grid-column:span 2}.grid .w3{grid-column:1/-1}
+.chgrid{display:grid;grid-template-columns:110px minmax(0,1.3fr) minmax(0,1fr) 90px 70px minmax(0,1fr);gap:6px;align-items:center;font-size:13px}
+.chgrid .h{color:var(--mute);font-size:12px}
+.mv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 100px minmax(0,2fr) auto;gap:6px;align-items:end}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:8px;font-size:14px;z-index:50}
+.note{font-size:13px;color:var(--mute)}
+.dlg{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.35);z-index:40;padding:16px}
+.dlg .card{width:min(560px,100%)}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.grid .w2{grid-column:1/-1}.chgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.chgrid .h{display:none}.chgrid .cn{grid-column:1/-1;font-weight:700;margin-top:6px}.mv{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.who span{display:none}}
+</style>
+</head>
+<body>
+
+<section id="auth">
+  <div class="card">
+    <h1>두리피싱 SKU 관리</h1>
+    <p id="authSub">등록된 계정으로 로그인하세요.</p>
+    <form id="authForm">
+      <div class="field hide" id="nameField"><label for="aName">이름</label><input id="aName" autocomplete="name"></div>
+      <div class="field"><label for="aEmail">이메일</label><input id="aEmail" type="email" required autocomplete="email"></div>
+      <div class="field"><label for="aPw">비밀번호 (6자 이상)</label><input id="aPw" type="password" required minlength="6" autocomplete="current-password"></div>
+      <button class="pri" style="width:100%" id="authBtn">로그인</button>
+    </form>
+    <div class="msg" id="authMsg"></div>
+    <div class="switch" id="authSwitch">계정이 없나요? <a id="toSignup">가입 신청</a></div>
+  </div>
+</section>
+
+<section id="pending" class="hide" style="min-height:100vh;display:grid;place-items:center;padding:20px">
+  <div class="card"><h1>승인 대기 중</h1><p>관리자가 승인하면 사용할 수 있습니다. 승인 후 새로고침하세요.</p><button id="pendLogout">로그아웃</button></div>
+</section>
+
+<section id="app" class="hide">
+  <header>
+    <b>두리피싱 SKU</b>
+    <nav id="nav">
+      <button data-v="skus" class="on">SKU 목록</button>
+      <button data-v="moves">입출고 기록</button>
+      <button data-v="members" id="navMembers" class="hide">멤버 관리</button>
+    </nav>
+    <div class="who"><span id="whoName"></span><button class="ghost" id="logout">로그아웃</button></div>
+  </header>
+
+  <main>
+    <div id="v-skus">
+      <div class="tools">
+        <input type="search" id="q" placeholder="SKU, 상품명, 채널코드 검색">
+        <select id="fCat"><option value="">전체 카테고리</option></select>
+        <select id="fStatus"><option value="">전체 상태</option><option value="active">판매중</option><option value="soldout">품절</option><option value="discontinued">단종</option></select>
+        <select id="fCh"><option value="">채널 전체</option></select>
+        <label class="note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fLow" style="width:auto">안전재고 이하만</label>
+        <span style="flex:1"></span>
+        <button id="btnImport">CSV 가져오기</button>
+        <button id="btnExport">CSV 내보내기</button>
+        <button class="pri" id="btnNew">+ 새 SKU</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="scroll"><table>
+        <thead><tr><th>SKU</th><th>상품명</th><th>옵션</th><th>카테고리</th><th class="n">국내</th><th class="n">FBA US</th><th class="n">FBA JP</th><th class="n">합계</th><th>채널 등록</th><th>상태</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table></div>
+    </div>
+
+    <div id="v-moves" class="hide">
+      <div class="tools"><input type="search" id="mq" placeholder="SKU 검색"><span class="note">최근 300건</span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>일시</th><th>SKU</th><th>상품명</th><th>구분</th><th>위치</th><th class="n">수량</th><th>메모</th><th>입력자</th></tr></thead>
+        <tbody id="mbody"></tbody>
+      </table></div>
+    </div>
+
+    <div id="v-members" class="hide">
+      <p class="note">가입 신청한 사람을 승인해야 SKU를 볼 수 있습니다. 첫 가입자는 자동으로 관리자가 됩니다.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>이름</th><th>이메일</th><th>권한</th><th>승인</th><th>가입일</th></tr></thead>
+        <tbody id="ubody"></tbody>
+      </table></div>
+    </div>
+  </main>
+</section>
+
+<div id="shade" class="hide"></div>
+<aside id="drawer" class="hide"></aside>
+<div id="dlg" class="dlg hide"></div>
+<div id="toast" class="toast hide"></div>
+
+<script>
+{
+const SUPABASE_URL = "https://pfefraablqlbwrolifta.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBmZWZyYWFibHFsYndyb2xpZnRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2MTk1ODEsImV4cCI6MjExMDE5NTU4MX0.UYV9s77pEwBx1HBp4N5VevxbPhznXnapvPicbUFH_6c";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const CH = [
+  {k:"cafe24",n:"카페24",s:"C24",cur:"KRW"},
+  {k:"smartstore",n:"스마트스토어",s:"SS",cur:"KRW"},
+  {k:"amazon_us",n:"아마존 US",s:"AUS",cur:"USD"},
+  {k:"amazon_jp",n:"아마존 JP",s:"AJP",cur:"JPY"},
+  {k:"ebay",n:"이베이",s:"EB",cur:"USD"},
+  {k:"shopify",n:"쇼피파이",s:"SH",cur:"USD"}
+];
+const STATUS = {active:"판매중",soldout:"품절",discontinued:"단종"};
+const KIND = {in:"입고",out:"출고",adjust:"재고조정",transfer_out:"이동(보냄)",transfer_in:"이동(받음)"};
+const LOC = {domestic:"국내창고",fba_us:"FBA US",fba_jp:"FBA JP"};
+const FIELDS = ["sku","name_ko","name_en","category","option_color","option_size","spec","barcode","cost_krw","price_krw","weight_g","safety_stock","status","memo"];
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = v => (v === null || v === undefined || v === "") ? "" : Number(v).toLocaleString("ko-KR");
+const toast = t => { const e = $("toast"); e.textContent = t; e.classList.remove("hide"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.add("hide"), 2600); };
+const fail = (e, where) => { console.error(where, e); toast((where ? where + ": " : "") + (e?.message || e)); };
+
+let me = null, skus = [], stock = {}, signup = false;
+
+/* ---------- 로그인 ---------- */
+$("toSignup").onclick = () => {
+  signup = !signup;
+  $("nameField").classList.toggle("hide", !signup);
+  $("authBtn").textContent = signup ? "가입 신청" : "로그인";
+  $("authSub").textContent = signup ? "가입 후 관리자 승인을 받으면 사용할 수 있습니다." : "등록된 계정으로 로그인하세요.";
+  $("authSwitch").firstChild.textContent = signup ? "이미 계정이 있나요? " : "계정이 없나요? ";
+  $("toSignup").textContent = signup ? "로그인" : "가입 신청";
+  $("authMsg").textContent = "";
+};
+$("authForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const email = $("aEmail").value.trim(), password = $("aPw").value, m = $("authMsg");
+  m.className = "msg"; m.textContent = "처리 중…";
+  if (signup) {
+    const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name: $("aName").value.trim() }, emailRedirectTo: location.protocol.startsWith("http") ? location.origin + location.pathname : undefined } });
+    if (error) { m.className = "msg err"; m.textContent = error.message; return; }
+    if (!data.session) { m.textContent = "가입 신청 완료. 메일함의 확인 링크를 누른 뒤(열리는 페이지가 비어 있어도 괜찮습니다) 여기서 로그인하세요."; return; }
+    boot();
+  } else {
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) { m.className = "msg err"; m.textContent = error.message === "Invalid login credentials" ? "이메일 또는 비밀번호가 맞지 않습니다." : error.message === "Email not confirmed" ? "메일 인증이 아직 안 됐습니다. 메일함의 확인 링크를 눌러주세요." : error.message; return; }
+    boot();
+  }
+};
+const logout = async () => { await sb.auth.signOut(); location.reload(); };
+$("logout").onclick = logout; $("pendLogout").onclick = logout;
+
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { show("auth"); return; }
+  const { data, error } = await sb.from("members").select("*").eq("user_id", session.user.id).maybeSingle();
+  if (error) return fail(error, "멤버 확인");
+  if (!data || !data.approved) { show("pending"); return; }
+  me = data;
+  $("whoName").textContent = (me.name || me.email) + (me.role === "admin" ? " · 관리자" : "");
+  $("navMembers").classList.toggle("hide", me.role !== "admin");
+  show("app");
+  loadSkus();
+}
+function show(id) { ["auth", "pending", "app"].forEach(s => $(s).classList.toggle("hide", s !== id)); }
+
+/* ---------- 화면 전환 ---------- */
+$("nav").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  [...$("nav").children].forEach(x => x.classList.toggle("on", x === b));
+  ["skus", "moves", "members"].forEach(v => $("v-" + v).classList.toggle("hide", v !== b.dataset.v));
+  if (b.dataset.v === "moves") loadMoves();
+  if (b.dataset.v === "members") loadMembers();
+};
+
+/* ---------- SKU 목록 ---------- */
+async function fetchAll(q) {
+  let out = [], from = 0;
+  for (;;) {
+    const { data, error } = await q().range(from, from + 999);
+    if (error) throw error;
+    out = out.concat(data); if (data.length < 1000) return out; from += 1000;
+  }
+}
+async function loadSkus() {
+  try {
+    const [rows, st] = await Promise.all([
+      fetchAll(() => sb.from("skus").select("*, sku_channels(*)").order("sku")),
+      fetchAll(() => sb.from("sku_stock").select("*"))
+    ]);
+    skus = rows; stock = {};
+    st.forEach(s => stock[s.sku_id] = s);
+    const cats = [...new Set(skus.map(s => s.category).filter(Boolean))].sort();
+    const cur = $("fCat").value;
+    $("fCat").innerHTML = '<option value="">전체 카테고리</option>' + cats.map(c => `<option${c === cur ? " selected" : ""}>${esc(c)}</option>`).join("");
+    render();
+  } catch (e) { fail(e, "SKU 불러오기"); }
+}
+$("fCh").innerHTML = '<option value="">채널 전체</option>' + CH.map(c => `<option value="${c.k}">${c.n} 등록</option><option value="!${c.k}">${c.n} 미등록</option>`).join("");
+const stk = s => stock[s.id] || { domestic: 0, fba_us: 0, fba_jp: 0, total: 0 };
+function filtered() {
+  const q = $("q").value.trim().toLowerCase(), cat = $("fCat").value, st = $("fStatus").value, ch = $("fCh").value, low = $("fLow").checked;
+  return skus.filter(s => {
+    if (cat && s.category !== cat) return false;
+    if (st && s.status !== st) return false;
+    if (ch) { const neg = ch[0] === "!", k = ch.replace("!", ""); const has = s.sku_channels.some(c => c.channel === k && (c.channel_code || c.channel_sku)); if (neg ? has : !has) return false; }
+    if (low && !(stk(s).total <= (s.safety_stock || 0))) return false;
+    if (q) { const hay = [s.sku, s.name_ko, s.name_en, s.barcode, ...s.sku_channels.flatMap(c => [c.channel_code, c.channel_sku])].join(" ").toLowerCase(); if (!hay.includes(q)) return false; }
+    return true;
+  });
+}
+function render() {
+  const list = filtered();
+  const lowN = skus.filter(s => s.status === "active" && stk(s).total <= (s.safety_stock || 0)).length;
+  $("stats").innerHTML = `<span><b>${num(skus.length)}</b>전체 SKU</span><span><b>${num(list.length)}</b>검색 결과</span><span class="${lowN ? "w" : ""}"><b>${num(lowN)}</b>안전재고 이하 (판매중)</span><span><b>${num(skus.reduce((a, s) => a + stk(s).total, 0))}</b>총 재고 수량</span>`;
+  $("tbody").innerHTML = list.length ? list.map(s => {
+    const t = stk(s), low = t.total <= (s.safety_stock || 0) && s.status === "active";
+    const chs = CH.map(c => { const r = s.sku_channels.find(x => x.channel === c.k); const y = r && (r.channel_code || r.channel_sku); return `<span class="ch${y ? " y" : ""}" title="${c.n}">${c.s}</span>`; }).join("");
+    return `<tr data-id="${esc(s.id)}"><td class="code">${esc(s.sku)}</td><td class="name">${esc(s.name_ko)}${s.name_en ? `<div class="note">${esc(s.name_en)}</div>` : ""}</td><td>${esc([s.option_color, s.option_size].filter(Boolean).join(" / "))}</td><td>${esc(s.category)}</td><td class="n">${num(t.domestic)}</td><td class="n">${num(t.fba_us)}</td><td class="n">${num(t.fba_jp)}</td><td class="n ${low ? "low" : ""}">${num(t.total)}</td><td>${chs}</td><td><span class="tag ${esc(s.status)}">${esc(STATUS[s.status] || s.status)}</span></td></tr>`;
+  }).join("") : `<tr><td colspan="10" class="empty">${skus.length ? "조건에 맞는 SKU가 없습니다." : "아직 SKU가 없습니다. ‘+ 새 SKU’ 또는 ‘CSV 가져오기’로 시작하세요."}</td></tr>`;
+}
+["q", "fCat", "fStatus", "fCh", "fLow"].forEach(id => $(id).addEventListener("input", render));
+$("tbody").onclick = e => { const tr = e.target.closest("tr[data-id]"); if (tr) openSku(skus.find(s => String(s.id) === tr.dataset.id)); };
+$("btnNew").onclick = () => openSku(null);
+
+/* ---------- 편집 패널 ---------- */
+const closeDrawer = () => { $("drawer").classList.add("hide"); $("shade").classList.add("hide"); };
+$("shade").onclick = closeDrawer;
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeDrawer(); $("dlg").classList.add("hide"); } });
+
+function inp(id, label, val, cls = "", type = "text") { return `<div class="field ${cls}"><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val)}"${type === "number" ? ' step="any"' : ""}></div>`; }
+
+async function openSku(s) {
+  const isNew = !s; s = s || { status: "active", safety_stock: 0, sku_channels: [] };
+  const d = $("drawer");
+  d.innerHTML = `
+    <div class="dhead"><h2>${isNew ? "새 SKU" : esc(s.sku)}</h2><span class="sp"></span>${!isNew && me.role === "admin" ? '<button class="danger" id="dDel">삭제</button>' : ""}<button class="ghost" id="dClose">닫기</button></div>
+    <div class="grid">
+      ${inp("f_sku", "SKU 코드 *", s.sku, "")}
+      ${inp("f_name_ko", "상품명 (한글) *", s.name_ko, "w2")}
+      ${inp("f_name_en", "상품명 (영문)", s.name_en, "w2")}
+      ${inp("f_category", "카테고리", s.category)}
+      ${inp("f_option_color", "옵션: 색상", s.option_color)}
+      ${inp("f_option_size", "옵션: 사이즈", s.option_size)}
+      ${inp("f_barcode", "바코드", s.barcode)}
+      ${inp("f_spec", "규격/사양", s.spec, "w3")}
+      ${inp("f_cost_krw", "원가 (원)", s.cost_krw, "", "number")}
+      ${inp("f_price_krw", "국내 판매가 (원)", s.price_krw, "", "number")}
+      ${inp("f_weight_g", "무게 (g)", s.weight_g, "", "number")}
+      ${inp("f_safety_stock", "안전재고", s.safety_stock, "", "number")}
+      <div class="field"><label for="f_status">상태</label><select id="f_status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${s.status === k ? " selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="field w3"><label for="f_memo">메모</label><textarea id="f_memo" rows="2">${esc(s.memo)}</textarea></div>
+    </div>
+    <h3>채널별 등록 정보</h3>
+    <div class="chgrid">
+      <span class="h">채널</span><span class="h">상품번호 / ASIN / Item ID</span><span class="h">채널 SKU</span><span class="h">판매가</span><span class="h">통화</span><span class="h">URL</span>
+      ${CH.map(c => { const r = s.sku_channels.find(x => x.channel === c.k) || {}; return `<span class="cn">${c.n}</span><input id="c_${c.k}_code" value="${esc(r.channel_code)}" placeholder="상품번호"><input id="c_${c.k}_sku" value="${esc(r.channel_sku)}" placeholder="채널 SKU"><input id="c_${c.k}_price" type="number" step="any" value="${esc(r.price)}" placeholder="가격"><input id="c_${c.k}_cur" value="${esc(r.currency || c.cur)}"><input id="c_${c.k}_url" value="${esc(r.url)}" placeholder="https://">`; }).join("")}
+    </div>
+    <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" id="dSave">${isNew ? "SKU 등록" : "저장"}</button><span class="note" style="align-self:center">* 필수</span></div>
+    ${isNew ? "" : `
+    <h3>재고 입출고</h3>
+    <div class="note" style="margin-bottom:8px">현재: 국내 ${num(stk(s).domestic)} · FBA US ${num(stk(s).fba_us)} · FBA JP ${num(stk(s).fba_jp)}</div>
+    <div class="mv">
+      <div class="field"><label for="m_kind">구분</label><select id="m_kind">${Object.entries(KIND).filter(([k]) => !k.startsWith("transfer")).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}<option value="transfer">창고 이동</option></select></div>
+      <div class="field"><label for="m_loc">위치</label><select id="m_loc">${Object.entries(LOC).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+      <div class="field"><label for="m_qty">수량</label><input id="m_qty" type="number" step="1"></div>
+      <div class="field"><label for="m_memo">메모</label><input id="m_memo" placeholder="예: 11월 입고분"></div>
+      <div class="field"><button id="mAdd">기록</button></div>
+    </div>
+    <div class="field hide" id="m_toWrap" style="max-width:220px"><label for="m_to">받는 위치</label><select id="m_to">${Object.entries(LOC).map(([k, v]) => `<option value="${k}"${k === "fba_us" ? " selected" : ""}>${v}</option>`).join("")}</select></div>
+    <p class="note">재고조정은 늘리면 +, 줄이면 − 수량으로 입력합니다. 창고 이동은 보내는 곳에서 빠지고 받는 곳에 더해집니다.</p>
+    <div class="scroll"><table><thead><tr><th>일시</th><th>구분</th><th>위치</th><th class="n">수량</th><th>메모</th></tr></thead><tbody id="dMoves"><tr><td colspan="5" class="note">불러오는 중…</td></tr></tbody></table></div>`}
+  `;
+  d.classList.remove("hide"); $("shade").classList.remove("hide"); d.scrollTop = 0;
+  $("dClose").onclick = closeDrawer;
+  $("dSave").onclick = () => saveSku(s, isNew);
+  if (!isNew) {
+    if ($("dDel")) $("dDel").onclick = () => confirmDlg(`${s.sku} 를 삭제할까요? 채널 정보와 입출고 기록도 함께 지워지며 되돌릴 수 없습니다.`, async () => {
+      const { error } = await sb.from("skus").delete().eq("id", s.id);
+      if (error) return fail(error, "삭제"); toast("삭제했습니다"); closeDrawer(); loadSkus();
+    });
+    $("m_kind").onchange = () => $("m_toWrap").classList.toggle("hide", $("m_kind").value !== "transfer");
+    $("mAdd").onclick = () => addMove(s);
+    loadSkuMoves(s);
+  }
+}
+
+async function saveSku(s, isNew) {
+  const row = {};
+  FIELDS.forEach(f => { const el = $("f_" + f); if (!el) return; let v = el.value.trim(); if (el.type === "number") v = v === "" ? null : Number(v); else if (v === "") v = null; row[f] = v; });
+  if (!row.sku || !row.name_ko) return toast("SKU 코드와 상품명은 필수입니다");
+  if (row.safety_stock === null) row.safety_stock = 0;
+  const btn = $("dSave"); btn.disabled = true;
+  try {
+    let id = s.id;
+    if (isNew) { const { data, error } = await sb.from("skus").insert(row).select("id").single(); if (error) throw error; id = data.id; }
+    else { const { error } = await sb.from("skus").update(row).eq("id", id); if (error) throw error; }
+    const up = [], del = [];
+    CH.forEach(c => {
+      const g = k => $(`c_${c.k}_${k}`).value.trim();
+      const r = { sku_id: id, channel: c.k, channel_code: g("code") || null, channel_sku: g("sku") || null, price: g("price") === "" ? null : Number(g("price")), currency: g("cur") || c.cur, url: g("url") || null };
+      if (r.channel_code || r.channel_sku || r.price !== null || r.url) up.push(r); else if (s.sku_channels.some(x => x.channel === c.k)) del.push(c.k);
+    });
+    if (up.length) { const { error } = await sb.from("sku_channels").upsert(up, { onConflict: "sku_id,channel" }); if (error) throw error; }
+    if (del.length) { const { error } = await sb.from("sku_channels").delete().eq("sku_id", id).in("channel", del); if (error) throw error; }
+    toast(isNew ? "등록했습니다" : "저장했습니다");
+    await loadSkus();
+    openSku(skus.find(x => x.id === id));
+  } catch (e) { fail(e, e.code === "23505" ? "이미 있는 SKU 코드입니다" : "저장"); }
+  finally { btn.disabled = false; }
+}
+
+async function addMove(s) {
+  const kind = $("m_kind").value, loc = $("m_loc").value, memo = $("m_memo").value.trim() || null;
+  let qty = parseInt($("m_qty").value, 10);
+  if (!qty) return toast("수량을 입력하세요");
+  let rows;
+  if (kind === "transfer") {
+    const to = $("m_to").value; if (to === loc) return toast("보내는 곳과 받는 곳이 같습니다");
+    qty = Math.abs(qty);
+    rows = [{ sku_id: s.id, kind: "transfer_out", location: loc, qty: -qty, memo }, { sku_id: s.id, kind: "transfer_in", location: to, qty, memo }];
+  } else {
+    if (kind === "in") qty = Math.abs(qty); if (kind === "out") qty = -Math.abs(qty);
+    rows = [{ sku_id: s.id, kind, location: loc, qty, memo }];
+  }
+  const { error } = await sb.from("stock_movements").insert(rows);
+  if (error) return fail(error, "입출고 기록");
+  toast("기록했습니다"); await loadSkus(); openSku(skus.find(x => x.id === s.id));
+}
+
+async function loadSkuMoves(s) {
+  const { data, error } = await sb.from("stock_movements").select("*").eq("sku_id", s.id).order("created_at", { ascending: false }).limit(50);
+  if (error) return fail(error, "입출고 불러오기");
+  $("dMoves").innerHTML = data.length ? data.map(m => `<tr><td>${esc(new Date(m.created_at).toLocaleString("ko-KR"))}</td><td>${esc(KIND[m.kind] || m.kind)}</td><td>${esc(LOC[m.location] || m.location)}</td><td class="n">${m.qty > 0 ? "+" : ""}${num(m.qty)}</td><td>${esc(m.memo)}</td></tr>`).join("") : '<tr><td colspan="5" class="note">기록 없음</td></tr>';
+}
+
+/* ---------- 입출고 기록 ---------- */
+let moves = [];
+async function loadMoves() {
+  const { data, error } = await sb.from("stock_movements").select("*, skus(sku,name_ko), members(name,email)").order("created_at", { ascending: false }).limit(300);
+  if (error) return fail(error, "입출고 불러오기");
+  moves = data; renderMoves();
+}
+function renderMoves() {
+  const q = $("mq").value.trim().toLowerCase();
+  const list = moves.filter(m => !q || (m.skus?.sku || "").toLowerCase().includes(q) || (m.skus?.name_ko || "").toLowerCase().includes(q));
+  $("mbody").innerHTML = list.length ? list.map(m => `<tr><td>${esc(new Date(m.created_at).toLocaleString("ko-KR"))}</td><td class="code">${esc(m.skus?.sku)}</td><td>${esc(m.skus?.name_ko)}</td><td>${esc(KIND[m.kind] || m.kind)}</td><td>${esc(LOC[m.location] || m.location)}</td><td class="n">${m.qty > 0 ? "+" : ""}${num(m.qty)}</td><td>${esc(m.memo)}</td><td>${esc(m.members?.name || m.members?.email)}</td></tr>`).join("") : '<tr><td colspan="8" class="empty">기록이 없습니다.</td></tr>';
+}
+$("mq").addEventListener("input", renderMoves);
+
+/* ---------- 멤버 관리 ---------- */
+async function loadMembers() {
+  const { data, error } = await sb.from("members").select("*").order("created_at");
+  if (error) return fail(error, "멤버 불러오기");
+  $("ubody").innerHTML = data.map(u => {
+    const self = u.user_id === me.user_id;
+    return `<tr data-u="${esc(u.user_id)}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-f="role"${self ? " disabled" : ""} style="width:auto"><option value="staff"${u.role === "staff" ? " selected" : ""}>직원</option><option value="admin"${u.role === "admin" ? " selected" : ""}>관리자</option></select></td><td><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-f="approved" style="width:auto"${u.approved ? " checked" : ""}${self ? " disabled" : ""}>${u.approved ? "승인됨" : "대기"}</label></td><td>${esc(new Date(u.created_at).toLocaleDateString("ko-KR"))}</td></tr>`;
+  }).join("");
+}
+$("ubody").addEventListener("change", async e => {
+  const f = e.target.dataset.f; if (!f) return;
+  const uid = e.target.closest("tr").dataset.u;
+  const val = f === "approved" ? e.target.checked : e.target.value;
+  const { error } = await sb.from("members").update({ [f]: val }).eq("user_id", uid);
+  if (error) return fail(error, "멤버 변경"); toast("변경했습니다"); loadMembers();
+});
+
+/* ---------- CSV ---------- */
+const CSV_COLS = ["sku","name_ko","name_en","category","option_color","option_size","spec","barcode","cost_krw","price_krw","weight_g","safety_stock","status","memo", ...CH.flatMap(c => [c.k + "_code", c.k + "_sku", c.k + "_price"])];
+const csvCell = v => { v = String(v ?? ""); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+$("btnExport").onclick = () => {
+  const lines = [CSV_COLS.concat(["stock_domestic", "stock_fba_us", "stock_fba_jp"]).join(",")];
+  filtered().forEach(s => {
+    const r = CSV_COLS.map(k => { const m = k.match(/^(.+)_(code|sku|price)$/); if (m && CH.some(c => c.k === m[1])) { const ch = s.sku_channels.find(x => x.channel === m[1]); return ch ? ch[m[2] === "code" ? "channel_code" : m[2] === "sku" ? "channel_sku" : "price"] : ""; } return s[k]; });
+    const t = stk(s); lines.push(r.concat([t.domestic, t.fba_us, t.fba_jp]).map(csvCell).join(","));
+  });
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `duri_sku_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+function parseCSV(t) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ""));
+}
+$("btnImport").onclick = () => {
+  const d = $("dlg");
+  d.innerHTML = `<div class="card"><h1 style="font-size:20px">CSV 가져오기</h1>
+    <p>첫 줄은 열 이름이어야 합니다. 같은 SKU 코드가 있으면 내용을 덮어쓰고, 없으면 새로 만듭니다. 비어 있는 칸은 바꾸지 않습니다. 재고 수량은 가져오지 않습니다(입출고로 기록).</p>
+    <p class="note" style="word-break:break-all">사용 가능한 열: ${CSV_COLS.join(", ")}<br>필수: sku, name_ko · 상태값: active / soldout / discontinued<br>‘CSV 내보내기’로 받은 파일을 고쳐서 다시 올리면 가장 쉽습니다.</p>
+    <input type="file" id="csvFile" accept=".csv,text/csv">
+    <div class="msg" id="csvMsg"></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="pri" id="csvGo" disabled>가져오기</button><button id="csvX">닫기</button></div></div>`;
+  d.classList.remove("hide");
+  let parsed = null;
+  $("csvX").onclick = () => d.classList.add("hide");
+  $("csvFile").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const rows = parseCSV((await f.text()).replace(/^﻿/, ""));
+    const head = rows.shift().map(h => h.trim());
+    const bad = head.filter(h => h && !CSV_COLS.includes(h) && !h.startsWith("stock_"));
+    if (!head.includes("sku")) { $("csvMsg").className = "msg err"; $("csvMsg").textContent = "sku 열이 없습니다."; return; }
+    parsed = rows.map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+    $("csvMsg").className = "msg"; $("csvMsg").textContent = `${parsed.length}행 확인.` + (bad.length ? ` 무시할 열: ${bad.join(", ")}` : "");
+    $("csvGo").disabled = !parsed.length;
+  };
+  $("csvGo").onclick = async () => {
+    $("csvGo").disabled = true; const msg = $("csvMsg");
+    const numF = ["cost_krw", "price_krw", "weight_g", "safety_stock"];
+    const bySku = Object.fromEntries(skus.map(s => [s.sku, s]));
+    let ok = 0, errs = [];
+    for (const [i, r] of parsed.entries()) {
+      if (!r.sku) { errs.push(`${i + 2}행: sku 없음`); continue; }
+      const row = {};
+      FIELDS.forEach(f => { if (r[f] !== undefined && r[f] !== "") row[f] = numF.includes(f) ? Number(r[f].replace(/,/g, "")) : r[f]; });
+      const ex = bySku[r.sku];
+      if (!ex && !row.name_ko) { errs.push(`${i + 2}행(${r.sku}): 새 SKU인데 name_ko 없음`); continue; }
+      if (row.status && !STATUS[row.status]) { errs.push(`${i + 2}행(${r.sku}): 상태값 ${row.status} 잘못됨`); continue; }
+      try {
+        let id = ex?.id;
+        if (ex) { const { error } = await sb.from("skus").update(row).eq("id", id); if (error) throw error; }
+        else { const { data, error } = await sb.from("skus").insert(row).select("id").single(); if (error) throw error; id = data.id; }
+        const ch = CH.map(c => {
+          const code = r[c.k + "_code"], csku = r[c.k + "_sku"], price = r[c.k + "_price"];
+          if (!code && !csku && !price) return null;
+          const old = ex?.sku_channels.find(x => x.channel === c.k) || {};
+          return { sku_id: id, channel: c.k, channel_code: code || old.channel_code || null, channel_sku: csku || old.channel_sku || null, price: price ? Number(price.replace(/,/g, "")) : (old.price ?? null), currency: old.currency || c.cur, url: old.url || null };
+        }).filter(Boolean);
+        if (ch.length) { const { error } = await sb.from("sku_channels").upsert(ch, { onConflict: "sku_id,channel" }); if (error) throw error; }
+        ok++;
+      } catch (e) { errs.push(`${i + 2}행(${r.sku}): ${e.message}`); }
+      if (i % 20 === 0) msg.textContent = `${i + 1}/${parsed.length} 처리 중…`;
+    }
+    msg.className = errs.length ? "msg err" : "msg";
+    msg.innerHTML = `${ok}건 반영.` + (errs.length ? `<br>${errs.length}건 실패:<br>` + errs.slice(0, 15).map(esc).join("<br>") : "");
+    loadSkus();
+  };
+};
+
+function confirmDlg(text, yes) {
+  const d = $("dlg");
+  d.innerHTML = `<div class="card"><p style="color:var(--ink);font-size:15px">${esc(text)}</p><div style="display:flex;gap:8px"><button class="pri" id="cfY" style="background:var(--warn);border-color:var(--warn)">삭제</button><button id="cfN">취소</button></div></div>`;
+  d.classList.remove("hide");
+  $("cfN").onclick = () => d.classList.add("hide");
+  $("cfY").onclick = () => { d.classList.add("hide"); yes(); };
+}
+
+sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") show("auth"); });
+boot();
+}
+</script>
+</body>
+</html>
